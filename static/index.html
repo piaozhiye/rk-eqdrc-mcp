@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>RK EQ/DRC Studio — 所见即所得实时调参台</title>
+<style>
+  :root {
+    --bg: #080c14;
+    --panel: #101726;
+    --panel2: #172033;
+    --border: #25324a;
+    --text: #e6edf7;
+    --muted: #8a9bb5;
+    --cyan: #22d3ee;
+    --magenta: #f472b6;
+    --mint: #34d399;
+    --amber: #fbbf24;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100vh; display: flex; flex-direction: column; }
+
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(16, 23, 38, 0.94); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .brand-wrap { display: flex; align-items: center; gap: 8px; }
+  .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .brand { font-weight: 700; font-size: 15px; color: var(--text); }
+  .status-group { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+  .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  select, input, button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 12.5px; outline: none;
+  }
+  select:focus, input:focus { border-color: var(--cyan); }
+  button { cursor: pointer; font-weight: 500; transition: .15s; }
+  button:hover { border-color: var(--cyan); }
+  button.primary { background: linear-gradient(135deg, #0891b2, #0e7490); border-color: var(--cyan); color: #fff; font-weight: 600; }
+  button.warn { background: #78350f; border-color: var(--amber); color: #fef3c7; }
+  button.ab-active { background: rgba(251,191,36,.22); border-color: var(--amber); color: #fde68a; font-weight: 600; }
+  button.bypass-on { background: rgba(248,113,113,.22); border-color: var(--danger); color: #fecaca; font-weight: 600; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap;
+  }
+  .pill.ok { border-color: rgba(52,211,153,.55); color: var(--mint); background: rgba(52,211,153,.1); }
+  .pill.bad { border-color: rgba(248,113,113,.6); color: var(--danger); background: rgba(248,113,113,.12); }
+  .pill.warn { border-color: rgba(251,191,36,.5); color: var(--amber); background: rgba(251,191,36,.1); }
+  .pill.idle { color: var(--muted); }
+
+  #warnBar {
+    display: none; padding: 8px 14px; background: rgba(251,191,36,.12);
+    border-bottom: 1px solid rgba(251,191,36,.32); color: #fde68a; font-size: 12px;
+  }
+
+  main {
+    flex: 1; padding: 14px; max-width: 1280px; width: 100%; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+    background: var(--panel2); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  }
+  .tab.active[data-tab="eq10"] { border-color: var(--cyan); color: var(--cyan); background: rgba(34,211,238,.1); }
+  .tab.active[data-tab="mbdrc"] { border-color: var(--magenta); color: var(--magenta); background: rgba(244,114,182,.1); }
+  .tab.active[data-tab="sys"] { border-color: var(--amber); color: var(--amber); background: rgba(251,191,36,.1); }
+
+  .canvas-box { position: relative; width: 100%; height: 270px; border-radius: 10px; overflow: hidden; border: 1px solid #1e2a40; background: #060a11; }
+  @media (min-width: 768px) { .canvas-box { height: 340px; } }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+
+  .meta-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .pregain-ctl { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+  .pregain-ctl input[type="range"] { width: 110px; accent-color: var(--cyan); padding: 0; border: none; background: transparent; }
+
+  .band-pills { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  @media (min-width: 720px) { .band-pills { grid-template-columns: repeat(10, 1fr); } }
+  .b-pill {
+    padding: 7px 4px; border-radius: 8px; text-align: center; cursor: pointer;
+    background: var(--panel2); border: 1px solid var(--border); font-size: 11.5px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .b-pill.active { border-color: var(--cyan); background: rgba(34,211,238,.12); }
+  .b-pill.disabled { opacity: 0.45; }
+  .b-pill .bf { font-size: 10.5px; color: var(--muted); }
+  .b-pill .bg { font-weight: 700; color: var(--cyan); }
+
+  .inspector {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .field label { color: var(--muted); display: flex; justify-content: space-between; }
+  .field label strong { color: var(--text); font-family: monospace; }
+  .field input[type="range"] { width: 100%; padding: 0; border: none; background: transparent; accent-color: var(--cyan); }
+
+  .drc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .drc-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+  .drc-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .drc-row input[type="number"] { width: 74px; padding: 4px 6px; font-size: 12px; }
+
+  .sw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
+  .sw-item {
+    display: flex; align-items: center; justify-content: space-between; padding: 9px 10px;
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; cursor: pointer;
+  }
+  .sw-item.on { border-color: rgba(251,191,36,.55); }
+
+  .activity-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 12px; color: var(--muted); padding: 8px 12px;
+    background: #0c1220; border: 1px solid var(--border); border-radius: 10px;
+  }
+  #toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%) translateY(20px);
+    background: #0f172a; color: var(--text); border: 1px solid var(--cyan);
+    padding: 8px 14px; border-radius: 999px; font-size: 12.5px; opacity: 0; pointer-events: none;
+    transition: opacity .2s, transform .2s; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<header>
+  <div class="top-row">
+    <div class="brand-wrap">
+      <span class="brand-dot"></span>
+      <span class="brand">RK EQ/DRC Studio</span>
+    </div>
+    <div class="status-group">
+      <span id="boardIp" class="pill idle">板端 IP · 检测中</span>
+      <span id="wsPill" class="pill idle">WS: 连接中</span>
+      <span id="reloadPill" class="pill idle">热重载: 待推送</span>
+    </div>
+  </div>
+  <div class="toolbar">
+    <input id="wirelessIp" placeholder="板端 IP:端口" list="boardAddresses" style="width:185px" />
+    <datalist id="boardAddresses"></datalist>
+    <button onclick="connectWireless()">无线连接</button>
+    <select id="deviceSelect" onchange="showBoardNetwork()" style="min-width:165px"><option value="">未连接 ADB</option></select>
+    <button onclick="refreshDevices()">刷新</button>
+    <button onclick="probeSelected()">探测</button>
+    <button id="btnAndroidInit" class="warn" style="display:none" onclick="prepareAndroid()">Android 提权</button>
+    <input id="remotePath" list="remotePathList" style="width:285px" value="/usr/share/rkaudio/rkaudio_effect_eqdrc_48000hz_2ch.bin" />
+    <datalist id="remotePathList"></datalist>
+    <button onclick="adbPull()">Pull 基线</button>
+    <button class="primary" onclick="adbPush()">Push 热重载</button>
+    <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px">
+      <input type="checkbox" id="autoPush" /> 自动下发
+    </label>
+    <button onclick="undoChange()">Undo</button>
+    <button onclick="setBaseline()">设为 A/B 基线</button>
+    <button id="btnAbToggle" onclick="toggleAb()">盲听: B 调音</button>
+    <button id="btnBypass" onclick="toggleBypass()">Bypass EQ</button>
+    <select id="presetSelect" style="min-width:110px" onchange="onPresetSelect(this.value)"><option value="">本地预设</option></select>
+    <button onclick="savePreset()">存预设</button>
+    <label class="pill idle" style="cursor:pointer">
+      导入 .bin <input type="file" accept=".bin" style="display:none" onchange="uploadBin(event)" />
+    </label>
+    <a id="btnDownload" href="/api/bin/download" style="text-decoration:none"><button type="button">导出 .bin</button></a>
+  </div>
+</header>
+
+<div id="warnBar"></div>
+
+<main>
+  <div class="activity-bar">
+    <span id="activityText">MCP / 网页实时同步就绪：外部 AI 客户端（Claude Code / Gemini CLI / Cursor 等）改参后将自动刷新此处曲线。</span>
+    <span id="safetyBadge" class="pill ok">峰值 +0.0 dB</span>
+  </div>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="tabs">
+        <button class="tab active" data-tab="eq10" onclick="switchTab('eq10')">EQ10 频响曲线</button>
+        <button class="tab" data-tab="mbdrc" onclick="switchTab('mbdrc')">MBDRC 传递曲线</button>
+        <button class="tab" data-tab="sys" onclick="switchTab('sys')">SYS / Maximizer</button>
+      </div>
+      <div class="meta-strip">
+        <span id="metaText">48000Hz · 2ch · LINK</span>
+        <select id="channelSelect" style="display:none;padding:4px 8px;font-size:12px" onchange="activeChannel=+this.value;renderAll()">
+          <option value="0">左声道 (CH0)</option>
+          <option value="1">右声道 (CH1)</option>
+        </select>
+        <div class="pregain-ctl">
+          <span>preGain</span>
+          <input id="preGainSlider" type="range" min="-24" max="12" step="0.5" value="0" oninput="onPregainInput(this.value)" onchange="commitPregain(this.value)" />
+          <strong id="preGainVal" style="font-family:monospace;min-width:48px;text-align:right">0.0 dB</strong>
+        </div>
+      </div>
+    </div>
+
+    <div id="pane-eq10">
+      <div class="canvas-box"><canvas id="eqCanvas"></canvas></div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:6px">
+        PC/手机均支持：拖动青色节点调整频率(fc)与增益(gain)，PC 端滚轮调 Q；琥珀色虚线为 A/B 基线。
+      </div>
+      <div class="band-pills" id="bandPills" style="margin-top:10px"></div>
+      <div class="inspector" id="bandInspector" style="margin-top:10px"></div>
+    </div>
+
+    <div id="pane-mbdrc" style="display:none">
+      <div class="canvas-box"><canvas id="drcCanvas"></canvas></div>
+      <div class="drc-grid" id="drcGrid" style="margin-top:10px"></div>
+    </div>
+
+    <div id="pane-sys" style="display:none">
+      <div style="font-size:12px;color:var(--amber);font-weight:600;margin-bottom:6px">8 大 DSP 模块总开关</div>
+      <div class="sw-grid" id="swGrid"></div>
+      <div style="font-size:12px;color:var(--mint);font-weight:600;margin:14px 0 6px">Maximizer 限幅器</div>
+      <div class="inspector" id="maxiBox"></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const FILTER_NAMES = ["Parametric","LowShelf","HighShelf","GeneralLP","GeneralHP","GeneralBP","ButterLP","ButterHP"];
+const STUDIO_TOKEN = new URLSearchParams(location.search).get("token") || "";
+if (STUDIO_TOKEN) {
+  const dlBtn = document.getElementById("btnDownload");
+  if (dlBtn) dlBtn.href = `/api/bin/download?token=${encodeURIComponent(STUDIO_TOKEN)}`;
+}
+let appState = null;
+let lastRevision = 0;
+let activeChannel = 0;
+let selectedBand = 0;
+let dragDraft = null; // { channel, band, fc, gain }
+const wheelTimers = new Map();
+const wheelDrafts = new Map();
+let activeTab = "eq10";
+let pushTimer = null;
+let toastTimer = null;
+
+function apiFetch(url, opts = {}) {
+  const headers = new Headers(opts.headers || {});
+  if (STUDIO_TOKEN) headers.set("X-Studio-Token", STUDIO_TOKEN);
+  return fetch(url, { ...opts, headers });
+}
+
+const isPassFilter = tid => tid === 3 || tid === 4 || tid === 6 || tid === 7;
+const curData = () => (appState.channels && appState.channels[String(activeChannel)]) || appState.current;
+const baseData = () => (appState.baseline_channels && appState.baseline_channels[String(activeChannel)]) || appState.baseline;
+
+function effectiveBand(b, idx) {
+  let out = b;
+  if (dragDraft && dragDraft.channel === activeChannel && dragDraft.band === idx) {
+    out = { ...out, fc: dragDraft.fc, gain: dragDraft.gain };
+  }
+  const wk = `${activeChannel}:${idx}`;
+  if (wheelDrafts.has(wk)) {
+    out = { ...out, q: wheelDrafts.get(wk) };
+  }
+  return out;
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function showWarnings(list) {
+  const bar = document.getElementById("warnBar");
+  if (!list || !list.length) { bar.style.display = "none"; return; }
+  bar.style.display = "block";
+  bar.textContent = "注意: " + list.join(" | ");
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll(".tab").forEach(el => el.classList.toggle("active", el.dataset.tab === tab));
+  ["eq10","mbdrc","sys"].forEach(id => {
+    document.getElementById("pane-" + id).style.display = id === tab ? "block" : "none";
+  });
+  renderAll();
+}
+
+function biquadMagDb(freq, fs, ftype, fc, q, gainDb) {
+  fc = Math.max(10, Math.min(fs * 0.49, fc));
+  q = Math.max(0.1, q);
+  const w0 = 2 * Math.PI * fc / fs, cw = Math.cos(w0), sw = Math.sin(w0);
+  const A = Math.pow(10, gainDb / 40);
+  const qEff = (ftype === 6 || ftype === 7) ? Math.SQRT1_2 : q;
+  const alpha = sw / (2 * qEff);
+  let b0=1,b1=0,b2=0,a0=1,a1=0,a2=0;
+  if (ftype === 0) {
+    b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+  } else if (ftype === 1) {
+    const sq = 2 * Math.sqrt(A) * alpha;
+    b0 = A*((A+1)-(A-1)*cw+sq); b1 = 2*A*((A-1)-(A+1)*cw); b2 = A*((A+1)-(A-1)*cw-sq);
+    a0 = (A+1)+(A-1)*cw+sq; a1 = -2*((A-1)+(A+1)*cw); a2 = (A+1)+(A-1)*cw-sq;
+  } else if (ftype === 2) {
+    const sq = 2 * Math.sqrt(A) * alpha;
+    b0 = A*((A+1)+(A-1)*cw+sq); b1 = -2*A*((A-1)+(A+1)*cw); b2 = A*((A+1)+(A-1)*cw-sq);
+    a0 = (A+1)-(A-1)*cw+sq; a1 = 2*((A-1)-(A+1)*cw); a2 = (A+1)-(A-1)*cw-sq;
+  } else if (ftype === 3 || ftype === 6) {
+    b0 = (1-cw)/2; b1 = 1-cw; b2 = (1-cw)/2; a0 = 1+alpha; a1 = -2*cw; a2 = 1-alpha;
+  } else if (ftype === 4 || ftype === 7) {
+    b0 = (1+cw)/2; b1 = -(1+cw); b2 = (1+cw)/2; a0 = 1+alpha; a1 = -2*cw; a2 = 1-alpha;
+  } else if (ftype === 5) {
+    b0 = alpha; b1 = 0; b2 = -alpha; a0 = 1+alpha; a1 = -2*cw; a2 = 1-alpha;
+  }
+  b0/=a0; b1/=a0; b2/=a0; a1/=a0; a2/=a0;
+  const w = 2 * Math.PI * freq / fs;
+  const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2*w), s2 = Math.sin(2*w);
+  const nr = b0 + b1*c1 + b2*c2, ni = -(b1*s1 + b2*s2);
+  const dr = 1 + a1*c1 + a2*c2, di = -(a1*s1 + a2*s2);
+  return 10 * Math.log10(Math.max(1e-12, (nr*nr + ni*ni) / Math.max(1e-18, dr*dr + di*di)));
+}
+
+const F_MIN = 20, F_MAX = 20000, DB_MIN = -18, DB_MAX = 18;
+const fx = (f, W) => (Math.log10(f / F_MIN) / Math.log10(F_MAX / F_MIN)) * (W - 56) + 38;
+const xf = (x, W) => F_MIN * Math.pow(F_MAX / F_MIN, Math.max(0, Math.min(1, (x - 38) / (W - 56))));
+const gy = (db, H) => ((DB_MAX - db) / (DB_MAX - DB_MIN)) * (H - 36) + 14;
+const yg = (y, H) => Math.max(DB_MIN, Math.min(DB_MAX, DB_MAX - ((y - 14) / (H - 36)) * (DB_MAX - DB_MIN)));
+
+function resizeCanvas(cv) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = cv.getBoundingClientRect();
+  const w = Math.max(280, Math.round(r.width * dpr));
+  const h = Math.max(180, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  return { W: r.width, H: r.height, dpr };
+}
+
+function drawEqCanvas() {
+  if (!appState) return;
+  const cv = document.getElementById("eqCanvas");
+  const { W, H, dpr } = resizeCanvas(cv);
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  const cur = curData(), base = baseData();
+  const fs = cur.header.fs || 48000;
+  const listeningA = appState.active_slot === "baseline";
+  const eqBypassed = !!appState.bypass_eq;
+
+  ctx.strokeStyle = "#172033"; ctx.fillStyle = "#64748b"; ctx.font = "10.5px monospace";
+  [20,50,100,200,500,1000,2000,5000,10000,20000].forEach(f => {
+    const x = fx(f, W);
+    ctx.beginPath(); ctx.moveTo(x, 14); ctx.lineTo(x, H - 22); ctx.stroke();
+    ctx.fillText(f >= 1000 ? (f/1000)+"k" : f, x - 9, H - 6);
+  });
+  [-15,-12,-6,0,6,12,15].forEach(db => {
+    const y = gy(db, H);
+    ctx.strokeStyle = db === 0 ? "#334155" : "#141d2e";
+    ctx.beginPath(); ctx.moveTo(38, y); ctx.lineTo(W - 18, y); ctx.stroke();
+    ctx.fillText((db > 0 ? "+" : "") + db, 4, y + 3.5);
+  });
+
+  const N = 240;
+  ctx.save();
+  ctx.setLineDash(listeningA ? [] : [5,4]);
+  ctx.strokeStyle = listeningA ? "#fbbf24" : "rgba(251,191,36,0.55)";
+  ctx.lineWidth = listeningA ? 2.6 : 1.5;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const f = F_MIN * Math.pow(F_MAX / F_MIN, i / (N - 1));
+    let db = base.pregain_db || 0;
+    if (!eqBypassed && base.switches.eq10) {
+      base.eq10.forEach(b => { if (b.enable) db += biquadMagDb(f, fs, b.type_id, b.fc, b.q, b.gain); });
+    }
+    const x = fx(f, W), y = gy(Math.max(DB_MIN, Math.min(DB_MAX, db)), H);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke(); ctx.restore();
+
+  const eqBands = cur.eq10.map((b, idx) => effectiveBand(b, idx));
+
+  eqBands.forEach((b, idx) => {
+    if (!b.enable) return;
+    ctx.strokeStyle = idx === selectedBand ? "rgba(34,211,238,0.48)" : "rgba(148,163,184,0.16)";
+    ctx.lineWidth = idx === selectedBand ? 1.5 : 1;
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const f = F_MIN * Math.pow(F_MAX / F_MIN, i / (N - 1));
+      const db = biquadMagDb(f, fs, b.type_id, b.fc, b.q, b.gain);
+      const x = fx(f, W), y = gy(Math.max(DB_MIN, Math.min(DB_MAX, db)), H);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+
+  ctx.save();
+  const eqActive = cur.switches.eq10 && !eqBypassed && !listeningA;
+  ctx.shadowColor = eqActive ? "rgba(34,211,238,0.6)" : "transparent";
+  ctx.shadowBlur = 10;
+  ctx.strokeStyle = eqActive ? "#22d3ee" : "#64748b";
+  ctx.lineWidth = listeningA ? 1.6 : 2.6;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const f = F_MIN * Math.pow(F_MAX / F_MIN, i / (N - 1));
+    let db = cur.pregain_db || 0;
+    if (cur.switches.eq10 && !eqBypassed) {
+      eqBands.forEach(b => { if (b.enable) db += biquadMagDb(f, fs, b.type_id, b.fc, b.q, b.gain); });
+    }
+    const x = fx(f, W), y = gy(Math.max(DB_MIN, Math.min(DB_MAX, db)), H);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke(); ctx.restore();
+
+  eqBands.forEach((b, idx) => {
+    const x = fx(b.fc, W), y = gy(isPassFilter(b.type_id) ? 0 : b.gain, H);
+    ctx.beginPath();
+    ctx.arc(x, y, idx === selectedBand ? 9 : 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = b.enable ? (idx === selectedBand ? "#22d3ee" : "#0e7490") : "#334155";
+    ctx.fill();
+    ctx.strokeStyle = "#f8fafc"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "bold 9.5px monospace";
+    ctx.fillText(String(idx + 1), x - (idx === 9 ? 5.5 : 3), y + 3.2);
+  });
+}
+
+function drawDrcCanvas() {
+  if (!appState) return;
+  const cv = document.getElementById("drcCanvas");
+  const { W, H, dpr } = resizeCanvas(cv);
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  const pad = 34;
+  const mapX = db => pad + ((db + 80) / 80) * (W - pad - 18);
+  const mapY = db => 14 + ((-db) / 80) * (H - 34);
+  ctx.strokeStyle = "#172033"; ctx.fillStyle = "#64748b"; ctx.font = "10.5px monospace";
+  [-80,-60,-40,-20,0].forEach(db => {
+    const x = mapX(db), y = mapY(db);
+    ctx.beginPath(); ctx.moveTo(x, 14); ctx.lineTo(x, H - 20); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(W - 18, y); ctx.stroke();
+    ctx.fillText(db, x - 10, H - 5); ctx.fillText(db, 4, y + 3.5);
+  });
+  ctx.save(); ctx.setLineDash([4,4]); ctx.strokeStyle = "#334155";
+  ctx.beginPath(); ctx.moveTo(mapX(-80), mapY(-80)); ctx.lineTo(mapX(0), mapY(0)); ctx.stroke();
+  ctx.restore();
+
+  const colors = { LOW: "#f472b6", MED1: "#22d3ee", MED2: "#fbbf24", HIGH: "#34d399" };
+  Object.entries(curData().mbdrc.bands).forEach(([name, b]) => {
+    if (!b.drc_enable) return;
+    ctx.strokeStyle = colors[name]; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    const pts = [
+      [-80, -80],
+      [b.noise_threshold, b.noise_threshold],
+      [b.expand_end, Math.min(b.max_peak, b.expand_end + b.max_gain)],
+      [b.compress_start, Math.min(b.max_peak, b.compress_start + b.max_gain)],
+      [0, b.max_peak],
+    ];
+    pts.forEach(([ix, iy], i) => {
+      const x = mapX(Math.max(-80, Math.min(0, ix)));
+      const y = mapY(Math.max(-80, Math.min(0, iy)));
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+}
+
+function renderAll() {
+  if (!appState) return;
+  const cur = curData();
+  document.getElementById("metaText").textContent =
+    `${cur.header.fs}Hz · ${cur.header.chanum}ch · ${cur.header.link ? "LINK" : "DUAL"} · v${cur.header.version}`;
+
+  const chSel = document.getElementById("channelSelect");
+  chSel.style.display = cur.header.link ? "none" : "inline-block";
+  if (cur.header.link) activeChannel = 0;
+  chSel.value = String(activeChannel);
+
+  // Sync active ADB device & path across PC and mobile clients
+  if (appState.device && appState.device.serial) {
+    const devSel = document.getElementById("deviceSelect");
+    const serial = appState.device.serial;
+    if (![...devSel.options].some(o => o.value === serial)) {
+      const opt = document.createElement("option");
+      opt.value = serial;
+      opt.textContent = `${serial} (${(appState.device.os_type || "device").toUpperCase()})`;
+      devSel.appendChild(opt);
+    }
+    if (!devSel.value) devSel.value = serial;
+    const rpInput = document.getElementById("remotePath");
+    if (appState.device.remote_path && document.activeElement !== rpInput) {
+      rpInput.value = appState.device.remote_path;
+    }
+    const dl = document.getElementById("remotePathList");
+    const bins = appState.device.discovered_bins || [];
+    dl.replaceChildren(...bins.map(p => new Option(p, p)));
+    document.getElementById("btnAndroidInit").style.display =
+      appState.device.os_type === "android" ? "inline-block" : "none";
+  }
+
+  // Sync A/B & Bypass buttons
+  const abBtn = document.getElementById("btnAbToggle");
+  const isA = appState.active_slot === "baseline";
+  abBtn.textContent = isA ? "盲听: A 基线" : "盲听: B 调音";
+  abBtn.classList.toggle("ab-active", isA);
+
+  const bypBtn = document.getElementById("btnBypass");
+  bypBtn.classList.toggle("bypass-on", !!appState.bypass_eq);
+  bypBtn.textContent = appState.bypass_eq ? "EQ 已旁路" : "Bypass EQ";
+
+  // Sync Presets dropdown safely via DOM API
+  const pSel = document.getElementById("presetSelect");
+  const presets = appState.presets || [];
+  pSel.replaceChildren(
+    new Option(`本地预设 (${presets.length})`, ""),
+    ...presets.map(n => new Option(n, n))
+  );
+
+  document.getElementById("preGainSlider").value = cur.pregain_db;
+  document.getElementById("preGainVal").textContent = `${cur.pregain_db >= 0 ? "+" : ""}${cur.pregain_db.toFixed(1)} dB`;
+
+  const safety = appState.safety_summary || cur.safety;
+  const chTag = !cur.header.link && safety.worst_channel !== undefined ? ` (CH${safety.worst_channel})` : "";
+  const sb = document.getElementById("safetyBadge");
+  if (safety.clipping_risk) {
+    sb.className = "pill bad";
+    sb.textContent = `削波风险! ${safety.effective_peak_db} dB${chTag}`;
+  } else if (safety.limiter_overload) {
+    sb.className = "pill warn";
+    sb.textContent = `限幅过载预警 +${safety.effective_peak_db} dB${chTag}`;
+  } else {
+    sb.className = "pill ok";
+    sb.textContent = `峰值 ${safety.effective_peak_db >= 0 ? "+" : ""}${safety.effective_peak_db} dB${chTag}`;
+  }
+
+  const lp = appState.last_push || {};
+  const rp = document.getElementById("reloadPill");
+  const unsynced = appState.unsynced ??
+    (appState.last_pushed_revision != null && appState.revision !== appState.last_pushed_revision);
+  const rstat = lp.reload_status || (lp.reloaded === true ? "verified" : (lp.ok === false ? "failed" : "idle"));
+  if (unsynced) {
+    rp.className = "pill warn"; rp.textContent = `待同步 (r${appState.revision})`; rp.title = "本地参数已修改，尚未推送到设备";
+  } else if (rstat === "verified") {
+    rp.className = "pill ok"; rp.textContent = "热重载: 已校验"; rp.title = lp.reload_log || "";
+  } else if (rstat === "unverified") {
+    rp.className = "pill ok"; rp.textContent = "已写入 · 未校验"; rp.title = lp.reload_log || "";
+  } else if (rstat === "timeout") {
+    rp.className = "pill warn"; rp.textContent = "热重载: 日志超时"; rp.title = lp.reload_log || "";
+  } else if (rstat === "failed" || lp.ok === false) {
+    rp.className = "pill bad"; rp.textContent = "热重载: 失败"; rp.title = lp.error || lp.reload_log || "";
+  } else {
+    rp.className = "pill idle"; rp.textContent = "热重载: 待推送"; rp.title = "";
+  }
+
+  // Band pills
+  const pillsEl = document.getElementById("bandPills");
+  pillsEl.innerHTML = cur.eq10.map((b, i) => `
+    <div class="b-pill ${i === selectedBand ? "active" : ""} ${b.enable ? "" : "disabled"}" onclick="selectedBand=${i};renderAll()">
+      <span class="bf">B${i + 1} · ${b.fc >= 1000 ? (b.fc / 1000).toFixed(1) + "k" : Math.round(b.fc)}</span>
+      <span class="bg">${b.type_id >= 3 && b.type_id !== 5 ? b.type.replace("Butter","B-").replace("General","") : (b.gain >= 0 ? "+" : "") + b.gain.toFixed(1)}</span>
+    </div>
+  `).join("");
+
+  const b = cur.eq10[selectedBand];
+  document.getElementById("bandInspector").innerHTML = `
+    <div class="field">
+      <label><span>Band ${selectedBand + 1}</span><strong>${b.enable ? "开启" : "旁路"}</strong></label>
+      <button onclick="patchBand(${selectedBand},{enable:${!b.enable}})">${b.enable ? "点击关闭" : "点击启用"}</button>
+    </div>
+    <div class="field">
+      <label><span>滤波器类型</span></label>
+      <select onchange="patchBand(${selectedBand},{filter_type:this.value})">
+        ${FILTER_NAMES.map(n => `<option value="${n}" ${n === b.type ? "selected" : ""}>${n}</option>`).join("")}
+      </select>
+    </div>
+    <div class="field">
+      <label><span>频率 Fc</span><strong>${Math.round(b.fc)} Hz</strong></label>
+      <input type="range" min="1.301" max="4.301" step="0.005" value="${Math.log10(b.fc).toFixed(3)}" onchange="patchBand(${selectedBand},{fc:Math.round(Math.pow(10,+this.value))})" />
+    </div>
+    <div class="field">
+      <label><span>增益 Gain</span><strong>${b.gain >= 0 ? "+" : ""}${b.gain.toFixed(1)} dB</strong></label>
+      <input type="range" min="-18" max="18" step="0.5" value="${b.gain}" onchange="patchBand(${selectedBand},{gain:+this.value})" />
+    </div>
+    <div class="field">
+      <label><span>Q 值</span><strong>${b.q.toFixed(2)}</strong></label>
+      <input type="range" min="0.2" max="12" step="0.05" value="${b.q}" onchange="patchBand(${selectedBand},{q:+this.value})" />
+    </div>
+  `;
+
+  document.getElementById("drcGrid").innerHTML = Object.entries(cur.mbdrc.bands).map(([name, d]) => `
+    <div class="drc-card">
+      <div class="drc-row">
+        <strong style="color:var(--magenta)">${name}</strong>
+        <label><input type="checkbox" ${d.drc_enable ? "checked" : ""} onchange="patchDrc('${name}',{drc_enable:this.checked})" /> 启用</label>
+      </div>
+      <div class="drc-row"><span>FreqStart/End</span>
+        <span style="display:flex;gap:4px">
+          <input type="number" step="10" style="width:66px" value="${d.freq_start}" onchange="patchDrc('${name}',{freq_start:+this.value})" />
+          <input type="number" step="10" style="width:66px" value="${d.freq_end}" onchange="patchDrc('${name}',{freq_end:+this.value})" />
+        </span>
+      </div>
+      <div class="drc-row"><span>Gain / MaxGain</span>
+        <span style="display:flex;gap:4px">
+          <input type="number" step="0.5" style="width:66px" value="${d.gain_db}" onchange="patchDrc('${name}',{gain_db:+this.value})" />
+          <input type="number" step="0.5" style="width:66px" value="${d.max_gain}" onchange="patchDrc('${name}',{max_gain:+this.value})" />
+        </span>
+      </div>
+      <div class="drc-row"><span>CompStart</span><input type="number" step="1" value="${d.compress_start}" onchange="patchDrc('${name}',{compress_start:+this.value})" /></div>
+      <div class="drc-row"><span>ExpandEnd</span><input type="number" step="1" value="${d.expand_end}" onchange="patchDrc('${name}',{expand_end:+this.value})" /></div>
+      <div class="drc-row"><span>NoiseThr</span><input type="number" step="1" value="${d.noise_threshold}" onchange="patchDrc('${name}',{noise_threshold:+this.value})" /></div>
+      <div class="drc-row"><span>MaxPeak</span><input type="number" step="0.5" value="${d.max_peak}" onchange="patchDrc('${name}',{max_peak:+this.value})" /></div>
+      <div class="drc-row"><span>Atk / Rel (ms)</span>
+        <span style="display:flex;gap:4px">
+          <input type="number" step="1" style="width:66px" value="${d.attack_time}" onchange="patchDrc('${name}',{attack_time:+this.value})" />
+          <input type="number" step="5" style="width:66px" value="${d.release_time}" onchange="patchDrc('${name}',{release_time:+this.value})" />
+        </span>
+      </div>
+    </div>
+  `).join("");
+
+  document.getElementById("swGrid").innerHTML = Object.entries(cur.switches).map(([k, v]) => `
+    <label class="sw-item ${v ? "on" : ""}">
+      <span>${k.toUpperCase()}</span>
+      <input type="checkbox" ${v ? "checked" : ""} onchange="toggleSwitch('${k}', this.checked)" />
+    </label>
+  `).join("");
+
+  const mx = cur.maximizer;
+  document.getElementById("maxiBox").innerHTML = `
+    <div class="field"><label><span>Threshold</span><strong>${mx.threshold} dB</strong></label>
+      <input type="range" min="-24" max="-0.5" step="0.5" value="${mx.threshold}" onchange="updateMaxi({threshold:+this.value})" /></div>
+    <div class="field"><label><span>Ceiling</span><strong>${mx.ceiling} dB</strong></label>
+      <input type="range" min="-12" max="0" step="0.5" value="${mx.ceiling}" onchange="updateMaxi({ceiling:+this.value})" /></div>
+    <div class="field"><label><span>Release</span><strong>${mx.release} ms</strong></label>
+      <input type="range" min="10" max="500" step="10" value="${mx.release}" onchange="updateMaxi({release:+this.value})" /></div>
+  `;
+
+  if (activeTab === "eq10") drawEqCanvas();
+  if (activeTab === "mbdrc") drawDrcCanvas();
+}
+
+// Pointer drag (PC + Mobile touch, isolated from incoming WS broadcasts)
+const eqCv = document.getElementById("eqCanvas");
+eqCv.addEventListener("pointerdown", e => {
+  if (!appState) return;
+  const r = eqCv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  let hit = -1, best = 24;
+  curData().eq10.forEach((b, idx) => {
+    const eb = effectiveBand(b, idx);
+    const ny = isPassFilter(eb.type_id) ? 0 : eb.gain;
+    const d = Math.hypot(fx(eb.fc, r.width) - mx, gy(ny, r.height) - my);
+    if (d < best) { best = d; hit = idx; }
+  });
+  if (hit >= 0) {
+    selectedBand = hit;
+    const eb = effectiveBand(curData().eq10[hit], hit);
+    dragDraft = { channel: activeChannel, band: hit, fc: eb.fc, gain: eb.gain, type_id: eb.type_id };
+    eqCv.setPointerCapture(e.pointerId);
+    renderAll();
+  }
+});
+eqCv.addEventListener("pointermove", e => {
+  if (!dragDraft || !appState) return;
+  const r = eqCv.getBoundingClientRect();
+  dragDraft.fc = Math.round(xf(e.clientX - r.left, r.width));
+  if (!isPassFilter(dragDraft.type_id)) {
+    dragDraft.gain = Math.round(yg(e.clientY - r.top, r.height) * 2) / 2;
+  }
+  drawEqCanvas();
+});
+eqCv.addEventListener("pointerup", () => {
+  if (dragDraft) {
+    const draft = dragDraft;
+    dragDraft = null;
+    const fields = isPassFilter(draft.type_id) ? { fc: draft.fc } : { fc: draft.fc, gain: draft.gain };
+    patchBand(draft.band, fields, draft.channel);
+  }
+});
+eqCv.addEventListener("pointercancel", () => { dragDraft = null; renderAll(); });
+eqCv.addEventListener("wheel", e => {
+  if (!appState) return;
+  e.preventDefault();
+  const ch = activeChannel;
+  const idx = selectedBand;
+  const key = `${ch}:${idx}`;
+  const baseQ = wheelDrafts.has(key) ? wheelDrafts.get(key) : curData().eq10[idx].q;
+  const nextQ = Math.max(0.2, Math.min(15, +(baseQ + (e.deltaY < 0 ? 0.2 : -0.2)).toFixed(2)));
+  wheelDrafts.set(key, nextQ);
+  drawEqCanvas();
+  if (wheelTimers.has(key)) clearTimeout(wheelTimers.get(key));
+  wheelTimers.set(key, setTimeout(() => {
+    const finalQ = wheelDrafts.get(key);
+    wheelDrafts.delete(key);
+    wheelTimers.delete(key);
+    if (finalQ !== undefined) patchBand(idx, { q: finalQ }, ch);
+  }, 250));
+}, { passive: false });
+
+// WebSocket live sync
+function connectWs() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const qs = STUDIO_TOKEN ? `?token=${encodeURIComponent(STUDIO_TOKEN)}` : "";
+  const ws = new WebSocket(`${proto}://${location.host}/ws${qs}`);
+  const pill = document.getElementById("wsPill");
+  ws.onopen = () => { pill.className = "pill ok"; pill.textContent = "WS: 实时同步"; };
+  ws.onclose = async ev => {
+    clearTimeout(pushTimer);
+    let unauthorized = ev.code === 4401;
+    // A rejected handshake usually appears as 1006 in browsers.
+    if (ev.code === 1006) {
+      try {
+        unauthorized = (await apiFetch("/api/state", {signal: AbortSignal.timeout(2500)})).status === 401;
+      } catch { /* Offline, retry below. */ }
+    }
+    if (unauthorized) {
+      pill.className = "pill bad"; pill.textContent = "WS: 未授权(缺Token)";
+      showWarnings(["访问被拒绝：请在网址后附带启动终端打印的 ?token=..."]);
+      return;
+    }
+    pill.className = "pill warn"; pill.textContent = "WS: 重连中..."; setTimeout(connectWs, 1500);
+  };
+  ws.onmessage = ev => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "state_update" && msg.state) {
+      const fresh = !appState || msg.state.session_id !== appState.session_id;
+      if (fresh) lastRevision = 0;
+      const rev = msg.state.revision || 0;
+      if (rev && rev < lastRevision) return;
+      if (rev) lastRevision = rev;
+      const bindingChanged = fresh || msg.state.device_generation !== appState.device_generation;
+      if (bindingChanged) {
+        clearTimeout(pushTimer);
+        for (const timer of wheelTimers.values()) clearTimeout(timer);
+        wheelTimers.clear();
+        wheelDrafts.clear();
+        dragDraft = null;
+        if (msg.state.device.serial || !fresh) {
+          document.getElementById("deviceSelect").value = msg.state.device.serial || "";
+        }
+        document.getElementById("remotePath").value = msg.state.device.remote_path;
+      }
+      appState = msg.state;
+      renderAll();
+      if (bindingChanged && !fresh && appState.device.serial && appState.device.network?.ips) {
+        boardDevices.set(appState.device.serial, {state:"device", network:appState.device.network});
+        showBoardNetwork();
+      }
+      if (fresh && appState.device.serial) refreshDevices();
+      if (msg.source === "mcp") {
+        document.getElementById("activityText").textContent = `[AI / MCP] ${msg.summary}`;
+        toast(`AI 调参同步: ${msg.summary}`);
+      } else if (msg.summary) {
+        document.getElementById("activityText").textContent = `[${msg.source.toUpperCase()}] ${msg.summary}`;
+      }
+    }
+  };
+}
+
+// REST API
+function scheduleAutoPush() {
+  if (!document.getElementById("autoPush").checked) return;
+  clearTimeout(pushTimer);
+  if (!appState?.device.serial) return;
+  const {serial, remote_path} = appState.device;
+  pushTimer = setTimeout(() => {
+    if (document.getElementById("deviceSelect").value === serial &&
+        document.getElementById("remotePath").value === remote_path) adbPush();
+  }, 300);
+}
+async function commitPatch(url, payload) {
+  try {
+    const r = await apiFetch(url, {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload)
+    });
+    if (r.ok) return true;
+    const {detail} = await r.json();
+    showWarnings([Array.isArray(detail) ? detail.map(d => d.msg).join("，") : detail || `提交失败 ${r.status}`]);
+  } catch (err) {
+    showWarnings([`提交失败，检查 Studio 连接 · ${err.message}`]);
+  }
+  clearTimeout(pushTimer);
+  renderAll();
+  return false;
+}
+async function patchBand(band, fields, ch = activeChannel) {
+  if (!await commitPatch("/api/eq", { channel: ch, bands: [{ band, ...fields }], source: "ui" })) return;
+  scheduleAutoPush();
+}
+async function patchDrc(band_name, updates) {
+  if (!await commitPatch("/api/mbdrc", { channel: activeChannel, band_name, updates, source: "ui" })) return;
+  scheduleAutoPush();
+}
+async function toggleSwitch(key, val) {
+  if (!await commitPatch("/api/switches", { switches: { [key]: val }, source: "ui" })) return;
+  scheduleAutoPush();
+}
+function onPregainInput(val) {
+  document.getElementById("preGainVal").textContent = `${+val >= 0 ? "+" : ""}${(+val).toFixed(1)} dB`;
+}
+async function commitPregain(val) {
+  if (!await commitPatch("/api/pregain", { channel: activeChannel, gain_db: +val, source: "ui" })) return;
+  scheduleAutoPush();
+}
+async function updateMaxi(fields) {
+  if (!await commitPatch("/api/maximizer", { channel: activeChannel, ...fields, source: "ui" })) return;
+  scheduleAutoPush();
+}
+async function undoChange() {
+  const r = await apiFetch("/api/undo", { method: "POST" });
+  if (!r.ok) toast("没有可撤销的步骤");
+  else scheduleAutoPush();
+}
+async function setBaseline() {
+  if (!await commitPatch("/api/baseline/set", {})) return;
+  toast("已保存为 A/B 对比基线");
+}
+async function toggleAb() {
+  if (!appState) return;
+  const nextSlot = appState.active_slot === "baseline" ? "current" : "baseline";
+  if (!await commitPatch("/api/ab/select", { slot: nextSlot, source: "ui" })) return;
+  toast(nextSlot === "baseline" ? "正在盲听: A (基线)" : "正在盲听: B (当前调音)");
+  await adbPush();
+}
+async function toggleBypass() {
+  if (!appState) return;
+  const next = !appState.bypass_eq;
+  if (!await commitPatch("/api/bypass", { bypass: next, source: "ui" })) return;
+  toast(next ? "已旁路 EQ10（直通对比）" : "已恢复 EQ10 处理");
+  await adbPush();
+}
+async function savePreset() {
+  const name = prompt("输入预设名称（例如：人声清晰 / 夜间防破音）：");
+  if (!name || !name.trim()) return;
+  const r = await apiFetch("/api/presets/save", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ name: name.trim(), source: "ui" }) });
+  if (r.ok) toast(`已保存预设: ${name.trim()}`);
+  else toast((await r.json()).detail || "保存失败");
+}
+async function onPresetSelect(name) {
+  if (!name) return;
+  const r = await apiFetch("/api/presets/load", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ name, source: "ui" }) });
+  if (r.ok) {
+    toast(`已加载预设: ${name}`);
+    scheduleAutoPush();
+  } else {
+    toast((await r.json()).detail || "加载失败");
+  }
+}
+async function uploadBin(ev) {
+  const file = ev.target.files[0]; if (!file) return;
+  const fd = new FormData(); fd.append("file", file);
+  const r = await apiFetch("/api/bin/upload", { method: "POST", body: fd });
+  if (!r.ok) toast((await r.json()).detail);
+  else toast("已导入 .bin 文件");
+}
+
+// ADB
+const boardDevices = new Map();
+let autoAddress = "";
+function showBoardNetwork() {
+  const serial = document.getElementById("deviceSelect").value;
+  const dev = boardDevices.get(serial);
+  const pill = document.getElementById("boardIp");
+  const input = document.getElementById("wirelessIp");
+  const ips = dev?.network?.ips || [];
+  const port = dev?.network?.port || 5555;
+  const targets = ips.map(ip => `${ip}:${port}`);
+  document.getElementById("boardAddresses").replaceChildren(...targets.map(t => new Option(t,t)));
+  if (!input.value || input.value === autoAddress) {
+    autoAddress = targets[0] || "";
+    input.value = autoAddress;
+  }
+  pill.className = "pill " + (ips.length ? "ok" : "idle");
+  pill.textContent = ips.length ? `板端 IP · ${ips.join(" / ")}`
+    : !serial ? (boardDevices.size ? "板端 IP · 请选择设备" : "板端 IP · 请连接 USB ADB")
+    : dev?.state !== "device" ? "板端 IP · 设备未就绪"
+    : "板端无可用 IPv4 · 联网后点刷新";
+  pill.title = !ips.length ? "请先通过 USB 连接板子，并让板子接入 Wi-Fi 或有线网络"
+    : dev.network.port ? "使用检测到的 ADB 端口" : "默认填写 5555，请确认板端已开启无线 ADB";
+}
+document.getElementById("wirelessIp").addEventListener("input", () => { autoAddress = ""; });
+async function connectWireless() {
+  const host_port = document.getElementById("wirelessIp").value.trim();
+  if (!host_port) return toast("请输入板子 IP，例如 192.168.1.88:5555");
+  const r = await apiFetch("/api/adb/connect", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ host_port }) });
+  const d = await r.json();
+  toast(d.message || (d.ok ? "无线 ADB 已连接" : "连接失败"));
+  if (d.ok) await refreshDevices();
+}
+async function refreshDevices() {
+  const r = await apiFetch("/api/adb/devices");
+  if (!r.ok) return;
+  const d = await r.json();
+  const sel = document.getElementById("deviceSelect");
+  const prev = sel.value || (appState && appState.device && appState.device.serial) || "";
+  boardDevices.clear();
+  for (const device of d.devices || []) boardDevices.set(device.serial, device);
+  sel.replaceChildren(
+    new Option("未连接 ADB", ""),
+    ...(d.devices || []).map(x => new Option(`${x.serial} (${x.state})`, x.serial))
+  );
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  else if (!prev && boardDevices.size === 1) sel.selectedIndex = 1;
+  showBoardNetwork();
+  if (d.error) showWarnings([d.error]);
+}
+async function probeSelected() {
+  const serial = document.getElementById("deviceSelect").value;
+  if (!serial) return toast("请先选择 ADB 设备");
+  const r = await apiFetch("/api/adb/probe", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ serial }) });
+  const info = await r.json();
+  if (!r.ok) return toast(info.detail || "探测失败");
+  boardDevices.set(serial, info);
+  showBoardNetwork();
+  document.getElementById("remotePath").value = info.target_path;
+  document.getElementById("btnAndroidInit").style.display = info.os_type === "android" ? "inline-block" : "none";
+  showWarnings(info.warnings);
+  toast(`已探测: ${info.os_version} (${info.os_type.toUpperCase()})`);
+}
+async function prepareAndroid() {
+  const serial = document.getElementById("deviceSelect").value;
+  if (!serial) return;
+  const r = await apiFetch("/api/adb/prepare_android", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ serial }) });
+  const d = await r.json();
+  if (!r.ok) return toast(d.detail || "Android 提权被拒绝");
+  toast(d.ok ? "Android 提权成功 (root/remount/setenforce 0)" : "提权部分失败，请检查是否为 userdebug");
+}
+async function adbPull() {
+  const serial = document.getElementById("deviceSelect").value;
+  if (!serial) return toast("请先选择 ADB 设备");
+  const remote_path = document.getElementById("remotePath").value;
+  const r = await apiFetch("/api/adb/pull", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ serial, remote_path }) });
+  if (!r.ok) toast((await r.json()).detail);
+  else toast("已拉取板端基线参数");
+}
+async function adbPush() {
+  const serial = document.getElementById("deviceSelect").value || (appState && appState.device && appState.device.serial) || "";
+  if (!serial) return;
+  const remote_path = document.getElementById("remotePath").value || (appState && appState.device && appState.device.remote_path) || "";
+  const r = await apiFetch("/api/adb/push", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ serial, remote_path }) });
+  const d = await r.json();
+  if (!r.ok) showWarnings([`推送被拒绝: ${d.detail || r.status}`]);
+  else if (!d.ok) showWarnings([`推送失败: ${d.error}`]);
+  else if (d.reload_status === "verified") toast("热重载已校验生效");
+  else if (d.reload_status === "unverified") toast(d.reload_log || "文件已写入，热重载未校验");
+  else toast("已写入文件，等待热重载日志超时");
+}
+
+window.addEventListener("resize", renderAll);
+connectWs();
+refreshDevices();
+</script>
+</body>
+</html>

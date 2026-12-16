@@ -1,0 +1,27 @@
+# Local Python environment and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+build/
+dist/
+*.egg-info/
+
+# Local settings, credentials and device artifacts
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.log
+*.bin
+*.bak
+*.tmp
+CODEX_REVIEW.md
+.vscode/
+.idea/
+.DS_Store
