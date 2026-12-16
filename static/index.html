@@ -160,7 +160,7 @@
     <button onclick="adbPull()">Pull 基线</button>
     <button class="primary" onclick="adbPush()">Push 热重载</button>
     <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px">
-      <input type="checkbox" id="autoPush" /> 自动下发
+      <input type="checkbox" id="autoPush" checked /> 自动下发
     </label>
     <button onclick="undoChange()">Undo</button>
     <button onclick="setBaseline()">设为 A/B 基线</button>
@@ -962,6 +962,15 @@ async function adbPush() {
   else if (d.reload_status === "unverified") toast(d.reload_log || "文件已写入，热重载未校验");
   else toast("已写入文件，等待热重载日志超时");
 }
+
+const autoPushEl = document.getElementById("autoPush");
+try {
+  const savedAutoPush = localStorage.getItem("eqdrc_auto_push");
+  if (savedAutoPush !== null) autoPushEl.checked = savedAutoPush === "1";
+  autoPushEl.addEventListener("change", () => {
+    localStorage.setItem("eqdrc_auto_push", autoPushEl.checked ? "1" : "0");
+  });
+} catch (_) {}
 
 window.addEventListener("resize", renderAll);
 connectWs();
