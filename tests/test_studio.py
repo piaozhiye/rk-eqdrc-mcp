@@ -18,6 +18,7 @@ from eqdrc_para import (
     p_eq,
     p_maxi,
     p_mbdrc,
+    p_pregain,
 )
 from mcp_server import call_studio_tool, handle_jsonrpc
 
@@ -46,6 +47,64 @@ class TestEqdrcStudio(unittest.TestCase):
         after = p_byp.to_bytes()
         diffs = [i for i in range(0, EQDRC_PARA_BYTES, 4) if before[i:i + 4] != after[i:i + 4]]
         self.assertEqual(diffs, [SWITCH_OFFSETS["eq10"] * 4])
+
+    def test_surgical_inplace_edits_no_collateral_mutations(self):
+        # Simulate official RK bin: LINK=1, CH1 has slightly different MBDRC/EQ values (e.g. LOW freq_start=0.0)
+        p = EqdrcProfile()
+        p.raw[P_LINK] = 1.0
+        p.raw[p_mbdrc(1) + MB_BAND_BASES["LOW"]] = 0.0
+        p.raw[p_mbdrc(0) + MB_BAND_BASES["HIGH"] + 1] = 24000.0
+        p.raw[p_eq(1, 3) + 4] = -1.25
+        p.validate()
+        orig = list(p.raw)
+
+        # 1. set_pregain touches ONLY p_pregain(0) and p_pregain(1)
+        p_pg = p.clone()
+        p_pg.set_pregain(-3.0)
+        changed = {i for i in range(544) if p_pg.raw[i] != orig[i]}
+        self.assertTrue(changed.issubset({p_pregain(0), p_pregain(1)}))
+
+        # 2. patch_eq_band(0) touches ONLY B1 on CH0 and CH1
+        p_eq0 = p.clone()
+        p_eq0.patch_eq_band(0, gain=2.5)
+        changed_eq = {i for i in range(544) if p_eq0.raw[i] != orig[i]}
+        allowed_eq = {p_eq(ch, 0) + 4 for ch in (0, 1)}
+        self.assertTrue(changed_eq.issubset(allowed_eq))
+        self.assertAlmostEqual(p_eq0.raw[p_eq(1, 3) + 4], -1.25, places=3)
+        self.assertAlmostEqual(p_eq0.raw[p_mbdrc(1) + MB_BAND_BASES["LOW"]], 0.0, places=3)
+
+    def test_linked_field_byte_preservation(self):
+        p = EqdrcProfile()
+        p.raw[0] = 16000.0
+        for ch in (0, 1):
+            for b in range(10):
+                i = p_eq(ch, b) + 2
+                p.raw[i] = min(p.raw[i], 8000.0)
+            p.raw[p_eq(ch, 9) + 2] = 8000.0
+        p.raw[p_eq(1, 9) + 1] = 3.0
+        p.raw[p_mbdrc(1) + 10] = 0.0
+        p.raw[p_mbdrc(0) + 71] = 24000.0
+        p.raw[p_maxi(1)] = -14.0
+        data = bytearray(p.to_bytes())
+        struct.pack_into("<I", data, 290 * 4, 0x7f800001)
+        p = EqdrcProfile.from_bytes(bytes(data))
+        p.validate()
+        p.patch_eq_band(9)
+        p.patch_mbdrc_band("LOW", {})
+        p.patch_maximizer({})
+        self.assertEqual(p.to_bytes(), data)
+        for edit, offsets, value in [
+            (lambda q: q.patch_eq_band(9, gain=2.5), (149, 199), 2.5),
+            (lambda q: q.patch_mbdrc_band("LOW", {"gain_db": 3}), (212, 312), 3),
+            (lambda q: q.patch_maximizer({"release": 123}), (402, 422), 123),
+        ]:
+            q = p.clone()
+            edit(q)
+            expected = bytearray(data)
+            for offset in offsets:
+                struct.pack_into("<f", expected, offset * 4, value)
+            self.assertEqual(q.to_bytes(), expected)
+            q.validate()
 
     def test_invalid_channel_rejected(self):
         p = EqdrcProfile()

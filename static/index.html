@@ -664,7 +664,7 @@ eqCv.addEventListener("pointerdown", e => {
   if (hit >= 0) {
     selectedBand = hit;
     const eb = effectiveBand(curData().eq10[hit], hit);
-    dragDraft = { channel: activeChannel, band: hit, fc: eb.fc, gain: eb.gain, type_id: eb.type_id };
+    dragDraft = { channel: activeChannel, band: hit, startFc: eb.fc, startGain: eb.gain, fc: eb.fc, gain: eb.gain, type_id: eb.type_id };
     eqCv.setPointerCapture(e.pointerId);
     renderAll();
   }
@@ -682,8 +682,10 @@ eqCv.addEventListener("pointerup", () => {
   if (dragDraft) {
     const draft = dragDraft;
     dragDraft = null;
-    const fields = isPassFilter(draft.type_id) ? { fc: draft.fc } : { fc: draft.fc, gain: draft.gain };
-    patchBand(draft.band, fields, draft.channel);
+    const fields = {};
+    if (draft.fc !== draft.startFc) fields.fc = draft.fc;
+    if (!isPassFilter(draft.type_id) && draft.gain !== draft.startGain) fields.gain = draft.gain;
+    if (Object.keys(fields).length) patchBand(draft.band, fields, draft.channel);
   }
 });
 eqCv.addEventListener("pointercancel", () => { dragDraft = null; renderAll(); });

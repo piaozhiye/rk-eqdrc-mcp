@@ -219,6 +219,7 @@ class EqdrcProfile:
     """In-memory representation backed by the raw 544-float array."""
 
     def __init__(self, floats: Optional[List[float]] = None, *, sanitize: bool = True):
+        self._nan_words = {}
         if floats is None:
             self.raw = default_floats()
         else:
@@ -235,17 +236,29 @@ class EqdrcProfile:
                 f"Invalid EQDRC bin size: {len(data)} bytes (expected {EQDRC_PARA_BYTES} bytes)"
             )
         floats = list(struct.unpack(f"<{EQDRC_PARA_NUM}f", data))
-        return cls(floats, sanitize=False)
+        profile = cls(floats, sanitize=False)
+        # Unpacking a signaling NaN may change its bit pattern in SDK backup slots.
+        profile._nan_words = {i: data[4*i:4*i+4] for i, v in enumerate(floats) if math.isnan(v)}
+        return profile
 
     @classmethod
     def from_file(cls, path: Path) -> "EqdrcProfile":
         return cls.from_bytes(Path(path).read_bytes())
 
     def to_bytes(self) -> bytes:
-        return struct.pack(f"<{EQDRC_PARA_NUM}f", *self.raw)
+        data = struct.pack(f"<{EQDRC_PARA_NUM}f", *self.raw)
+        if self._nan_words:
+            buf = bytearray(data)
+            for i, word in self._nan_words.items():
+                if math.isnan(self.raw[i]):
+                    buf[4*i:4*i+4] = word
+            return bytes(buf)
+        return data
 
     def clone(self) -> "EqdrcProfile":
-        return EqdrcProfile(copy.deepcopy(self.raw), sanitize=False)
+        result = copy.copy(self)
+        result.raw = self.raw.copy()
+        return result
 
     def sync_linked_channel(self) -> None:
         if round(self.raw[P_LINK]) != 1:
@@ -285,7 +298,7 @@ class EqdrcProfile:
                 i = p_eq(ch, b)
                 enabled, kind, fc, q, gain = r[i:i+5]
                 if not (enabled in (0, 1) and kind in EQ_FILTER_TYPES
-                        and 20 <= fc < r[P_FS] / 2 and 0.1 <= q <= 20 and -18 <= gain <= 18):
+                        and 20 <= fc <= r[P_FS] / 2 and 0.1 <= q <= 20 and -18 <= gain <= 18):
                     raise ValueError(f"CH{ch} EQ 第 {b+1} 段参数无效")
             root = p_mbdrc(ch)
             if r[root] not in (2, 3, 4):
@@ -294,7 +307,7 @@ class EqdrcProfile:
                 i = root + offset
                 check(i, len(MB_FIELDS))
                 lo, hi, gain, enabled, comp, expand, noise, boost, peak, attack, release, hold = r[i:i+12]
-                if not (20 <= lo <= hi <= r[P_FS]/2 and -24 <= gain <= 24 and enabled in (0, 1)
+                if not (0 <= lo <= hi <= max(24000.0, r[P_FS]/2) and -24 <= gain <= 24 and enabled in (0, 1)
                         and -96 <= noise < expand < comp <= 0 and -60 <= comp
                         and -36 <= peak <= 0 and 0 <= boost <= 30 and comp + boost < peak
                         and 0.1 <= attack <= 1000 and 1 <= release <= 5000 and 0 <= hold <= 2000):
@@ -312,64 +325,16 @@ class EqdrcProfile:
             fs = 48000.0
             self.raw[P_FS] = fs
             warnings.append("Invalid fs clamped to 48000 Hz")
-        nyquist = max(2000.0, fs * 0.49)
-
         for ch in (0, 1):
             self.raw[p_pregain(ch)] = _clamp(self.raw[p_pregain(ch)], -24.0, 12.0)
-
-            for b in range(10):
-                base = p_eq(ch, b)
-                self.raw[base + 0] = 1.0 if self.raw[base + 0] >= 0.5 else 0.0
-                ftype = int(round(self.raw[base + 1]))
-                self.raw[base + 1] = float(_clamp(ftype, 0, 7))
-                self.raw[base + 2] = _clamp(self.raw[base + 2], 20.0, nyquist)
-                self.raw[base + 3] = _clamp(self.raw[base + 3], 0.1, 20.0)
-                self.raw[base + 4] = _clamp(self.raw[base + 4], -18.0, 18.0)
-
-            mb_root = p_mbdrc(ch)
-            bcnt = int(round(self.raw[mb_root]))
-            self.raw[mb_root] = float(max(2, min(4, bcnt if bcnt else 3)))
-            for offset in MB_BAND_BASES.values():
-                s = mb_root + offset
-                self.raw[s + 0] = _clamp(self.raw[s + 0], 20.0, nyquist)
-                self.raw[s + 1] = _clamp(self.raw[s + 1], self.raw[s + 0], nyquist)
-                self.raw[s + 2] = _clamp(self.raw[s + 2], -24.0, 24.0)
-                self.raw[s + 3] = 1.0 if self.raw[s + 3] >= 0.5 else 0.0
-
-                max_peak = _clamp(self.raw[s + 8], -36.0, 0.0)
-                comp_start = _clamp(self.raw[s + 4], -60.0, 0.0)
-                max_gain = _clamp(self.raw[s + 7], 0.0, 30.0)
-                expand_end = _clamp(self.raw[s + 5], -90.0, -2.0)
-                noise_thr = _clamp(self.raw[s + 6], -96.0, -5.0)
-
-                # Top-down monotonic clamping: noise_thr < expand_end < comp_start, comp_start + max_gain < max_peak
-                comp_start = min(comp_start, max_peak - 1.0)
-                comp_start = max(-60.0, comp_start)
-                if comp_start >= max_peak:
-                    max_peak = min(0.0, comp_start + 1.0)
-                max_gain = min(max_gain, max(0.0, max_peak - comp_start - 0.5))
-                expand_end = min(expand_end, comp_start - 1.0)
-                expand_end = max(-90.0, expand_end)
-                noise_thr = min(noise_thr, expand_end - 1.0)
-                noise_thr = max(-96.0, noise_thr)
-
-                self.raw[s + 4] = comp_start
-                self.raw[s + 5] = expand_end
-                self.raw[s + 6] = noise_thr
-                self.raw[s + 7] = max_gain
-                self.raw[s + 8] = max_peak
-                self.raw[s + 9] = _clamp(self.raw[s + 9], 0.1, 1000.0)
-                self.raw[s + 10] = _clamp(self.raw[s + 10], 1.0, 5000.0)
-                self.raw[s + 11] = _clamp(self.raw[s + 11], 0.0, 2000.0)
-
-            mx = p_maxi(ch)
-            ceiling = _clamp(self.raw[mx + 1], -24.0, 0.0)
-            thr = _clamp(self.raw[mx + 0], -36.0, 0.0)
-            if thr >= ceiling:
-                thr = max(-36.0, ceiling - 0.5)
-            self.raw[mx + 0] = thr
-            self.raw[mx + 1] = ceiling
-            self.raw[mx + 2] = _clamp(self.raw[mx + 2], 1.0, 2000.0)
+            for band in range(10):
+                self._sanitize_eq_band_at(ch, band)
+            root = p_mbdrc(ch)
+            count = int(round(self.raw[root]))
+            self.raw[root] = float(max(2, min(4, count or 3)))
+            for name in MB_BAND_BASES:
+                self._sanitize_mbdrc_band_at(ch, name)
+            self._sanitize_maximizer_at(ch)
 
         self.sync_linked_channel()
         return warnings
@@ -523,10 +488,73 @@ class EqdrcProfile:
             if key in SWITCH_OFFSETS:
                 self.raw[SWITCH_OFFSETS[key]] = 1.0 if v else 0.0
 
+    def _is_linked(self) -> bool:
+        return round(self.raw[P_LINK]) == 1
+
+    def _nyquist_limit(self) -> float:
+        fs = self.raw[P_FS]
+        if not (8000.0 <= fs <= 192000.0):
+            fs = 48000.0
+        return fs / 2
+
+    def _sanitize_eq_band_at(self, ch: int, band: int) -> None:
+        base = p_eq(ch, band)
+        self.raw[base + 0] = 1.0 if self.raw[base + 0] >= 0.5 else 0.0
+        ftype = int(round(self.raw[base + 1]))
+        self.raw[base + 1] = float(_clamp(ftype, 0, 7))
+        self.raw[base + 2] = _clamp(self.raw[base + 2], 20.0, self._nyquist_limit())
+        self.raw[base + 3] = _clamp(self.raw[base + 3], 0.1, 20.0)
+        self.raw[base + 4] = _clamp(self.raw[base + 4], -18.0, 18.0)
+
+    def _sanitize_mbdrc_band_at(self, ch: int, key: str) -> None:
+        s = p_mbdrc(ch) + MB_BAND_BASES[key]
+        upper = max(24000.0, self._nyquist_limit())
+        self.raw[s + 0] = _clamp(self.raw[s + 0], 0.0, upper)
+        self.raw[s + 1] = _clamp(self.raw[s + 1], self.raw[s + 0], upper)
+        self.raw[s + 2] = _clamp(self.raw[s + 2], -24.0, 24.0)
+        self.raw[s + 3] = 1.0 if self.raw[s + 3] >= 0.5 else 0.0
+
+        max_peak = _clamp(self.raw[s + 8], -36.0, 0.0)
+        comp_start = _clamp(self.raw[s + 4], -60.0, 0.0)
+        max_gain = _clamp(self.raw[s + 7], 0.0, 30.0)
+        expand_end = _clamp(self.raw[s + 5], -90.0, -2.0)
+        noise_thr = _clamp(self.raw[s + 6], -96.0, -5.0)
+
+        comp_start = min(comp_start, max_peak - 1.0)
+        comp_start = max(-60.0, comp_start)
+        if comp_start >= max_peak:
+            max_peak = min(0.0, comp_start + 1.0)
+        max_gain = min(max_gain, max(0.0, max_peak - comp_start - 0.5))
+        expand_end = min(expand_end, comp_start - 1.0)
+        expand_end = max(-90.0, expand_end)
+        noise_thr = min(noise_thr, expand_end - 1.0)
+        noise_thr = max(-96.0, noise_thr)
+
+        self.raw[s + 4] = comp_start
+        self.raw[s + 5] = expand_end
+        self.raw[s + 6] = noise_thr
+        self.raw[s + 7] = max_gain
+        self.raw[s + 8] = max_peak
+        self.raw[s + 9] = _clamp(self.raw[s + 9], 0.1, 1000.0)
+        self.raw[s + 10] = _clamp(self.raw[s + 10], 1.0, 5000.0)
+        self.raw[s + 11] = _clamp(self.raw[s + 11], 0.0, 2000.0)
+
+    def _sanitize_maximizer_at(self, ch: int) -> None:
+        mx = p_maxi(ch)
+        ceiling = _clamp(self.raw[mx + 1], -24.0, 0.0)
+        thr = _clamp(self.raw[mx + 0], -36.0, 0.0)
+        if thr >= ceiling:
+            thr = max(-36.0, ceiling - 0.5)
+        self.raw[mx + 0] = thr
+        self.raw[mx + 1] = ceiling
+        self.raw[mx + 2] = _clamp(self.raw[mx + 2], 1.0, 2000.0)
+
     def set_pregain(self, gain_db: float, ch: int = 0) -> None:
         ch = self._check_editable_channel(ch)
-        self.raw[p_pregain(ch)] = _require_finite(gain_db, "gain_db")
-        self.sanitize()
+        val = _clamp(_require_finite(gain_db, "gain_db"), -24.0, 12.0)
+        self.raw[p_pregain(ch)] = val
+        if ch == 0 and self._is_linked():
+            self.raw[p_pregain(1)] = val
 
     def patch_eq_band(
         self,
@@ -543,53 +571,67 @@ class EqdrcProfile:
         if not isinstance(band, int) or isinstance(band, bool) or not (0 <= band <= 9):
             raise ValueError("band must be in 0..9")
         base = p_eq(ch, band)
-        old_gain = self.raw[base + 4]
-
+        changes = {}
         if enable is not None:
-            self.raw[base + 0] = 1.0 if enable else 0.0
+            changes[0] = float(bool(enable))
         if filter_type is not None:
             if isinstance(filter_type, str):
-                key = filter_type.strip().lower()
-                if key not in EQ_FILTER_NAME_TO_ID:
-                    raise ValueError(f"Unknown filter_type: {filter_type}")
-                self.raw[base + 1] = float(EQ_FILTER_NAME_TO_ID[key])
-            else:
-                self.raw[base + 1] = float(int(filter_type))
+                filter_type = EQ_FILTER_NAME_TO_ID.get(filter_type.strip().lower())
+            if not isinstance(filter_type, (int, float)) or filter_type not in EQ_FILTER_TYPES:
+                raise ValueError(f"Unknown filter_type: {filter_type}")
+            changes[1] = float(filter_type)
         if fc is not None:
-            self.raw[base + 2] = _require_finite(fc, "fc")
+            changes[2] = _clamp(_require_finite(fc, "fc"), 20, self._nyquist_limit())
         if q is not None:
-            self.raw[base + 3] = _require_finite(q, "q")
+            changes[3] = _clamp(_require_finite(q, "q"), 0.1, 20)
         if gain is not None:
             target = _require_finite(gain, "gain")
             if max_step_db is not None:
-                delta = target - old_gain
-                if abs(delta) > max_step_db:
-                    target = old_gain + math.copysign(max_step_db, delta)
-            self.raw[base + 4] = target
-
-        self.sanitize()
+                old = self.raw[base + 4]
+                target = _clamp(target, old - max_step_db, old + max_step_db)
+            changes[4] = _clamp(target, -18, 18)
+        for channel in ((0, 1) if self._is_linked() else (ch,)):
+            for offset, value in changes.items():
+                self.raw[p_eq(channel, band) + offset] = value
         return self.to_dict(ch)["eq10"][band]
+
+    def _patch_fields(self, ch, fields, updates, base_for, normalize, groups):
+        """Mirror requested fields only. Repair coupled constraints on each channel separately."""
+        changes = {}
+        for i, name in enumerate(fields):
+            value = updates.get(name)
+            if value is not None:
+                changes[i] = float(bool(value)) if name == "drc_enable" else _require_finite(value, name)
+        if not changes:
+            return
+        affected = set(changes)
+        for group in groups:
+            if affected.intersection(group):
+                affected.update(group)
+        candidate = self.clone()
+        for channel in ((0, 1) if self._is_linked() else (ch,)):
+            base = base_for(channel)
+            for i, value in changes.items():
+                candidate.raw[base + i] = value
+            normalize(candidate, channel)
+            for i in affected:
+                self.raw[base + i] = candidate.raw[base + i]
 
     def patch_mbdrc_band(self, band_name: str, updates: Dict[str, Any], ch: int = 0) -> Dict[str, Any]:
         ch = self._check_editable_channel(ch)
         key = band_name.upper()
         if key not in MB_BAND_BASES:
             raise ValueError(f"band_name must be one of {list(MB_BAND_BASES.keys())}")
-        s = p_mbdrc(ch) + MB_BAND_BASES[key]
-        for i, field in enumerate(MB_FIELDS):
-            if field in updates and updates[field] is not None:
-                val = updates[field]
-                self.raw[s + i] = (1.0 if val else 0.0) if field == "drc_enable" else _require_finite(val, field)
-        self.sanitize()
+        self._patch_fields(ch, MB_FIELDS, updates,
+                           lambda c: p_mbdrc(c) + MB_BAND_BASES[key],
+                           lambda p, c: p._sanitize_mbdrc_band_at(c, key),
+                           ((0, 1), (4, 5, 6, 7, 8)))
         return self.to_dict(ch)["mbdrc"]["bands"][key]
 
     def patch_maximizer(self, updates: Dict[str, Any], ch: int = 0) -> Dict[str, Any]:
         ch = self._check_editable_channel(ch)
-        mx = p_maxi(ch)
-        for i, field in enumerate(MAXI_FIELDS):
-            if field in updates and updates[field] is not None:
-                self.raw[mx + i] = _require_finite(updates[field], field)
-        self.sanitize()
+        self._patch_fields(ch, MAXI_FIELDS, updates, p_maxi,
+                           EqdrcProfile._sanitize_maximizer_at, ((0, 1),))
         return self.to_dict(ch)["maximizer"]
 
 
