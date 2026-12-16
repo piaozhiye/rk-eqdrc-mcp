@@ -1,5 +1,7 @@
 # RK EQ/DRC Studio + MCP + Tuning Skill (`rk-eqdrc-mcp`)
 
+[English](./README_EN.md) | 简体中文
+
 专为 **Rockchip Linux / Android / RockAA** 打造的解耦式 EQ/DRC 实时声学调音套件（基于 [piaozhiye/rk-eqdrc-tuner](https://github.com/piaozhiye/rk-eqdrc-tuner) 2176 字节协议）：
 
 - **本地所见即所得调参台（`server.py` + `static/index.html`）**：维护唯一 2176B 参数状态源、字段级原地修补（无损保留 SDK 保留位）、防炸喇叭安全护栏（EQ10 ±6dB 步长保护、MBDRC 阈值单调钳位、高 Q 峰值预警）、A/B 盲听切换、一键 Bypass、本地预设管理，并通过 **WebSocket** 把每次改动 0 延迟同步到 PC 和手机浏览器。
