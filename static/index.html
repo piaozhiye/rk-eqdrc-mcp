@@ -547,7 +547,7 @@ function renderAll() {
   const unsynced = appState.unsynced ??
     (appState.last_pushed_revision != null && appState.revision !== appState.last_pushed_revision);
   const rstat = lp.reload_status || (lp.reloaded === true ? "verified" : (lp.ok === false ? "failed" : "idle"));
-  if (unsynced) {
+  if (unsynced && rstat !== "failed") {
     rp.className = "pill warn"; rp.textContent = `待同步 (r${appState.revision})`; rp.title = "本地参数已修改，尚未推送到设备";
   } else if (rstat === "verified") {
     rp.className = "pill ok"; rp.textContent = "热重载: 已校验"; rp.title = lp.reload_log || "";
@@ -951,7 +951,13 @@ async function adbPush() {
   const r = await apiFetch("/api/adb/push", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ serial, remote_path }) });
   const d = await r.json();
   if (!r.ok) showWarnings([`推送被拒绝: ${d.detail || r.status}`]);
-  else if (!d.ok) showWarnings([`推送失败: ${d.error}`]);
+  else if (!d.ok) {
+    if (d.written === null || d.stage === "android_write") {
+      clearTimeout(pushTimer);
+      document.getElementById("autoPush").checked = false;
+    }
+    showWarnings([`推送失败: ${d.error}`]);
+  }
   else if (d.reload_status === "verified") toast("热重载已校验生效");
   else if (d.reload_status === "unverified") toast(d.reload_log || "文件已写入，热重载未校验");
   else toast("已写入文件，等待热重载日志超时");

@@ -229,7 +229,7 @@ class TestEqdrcStudio(unittest.TestCase):
                 (0, "", ""),          # symlink check
                 (0, stale_line, ""),  # baseline logcat
                 (0, "", ""),          # adb push
-                (0, "", ""),          # mv && sync
+                (0, "WRITE_OK", ""),  # verified Android write
                 (0, stale_line, ""),  # poll 1 (still stale)
                 (0, stale_line, ""),  # poll 2
                 (0, stale_line, ""),  # poll 3

@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from adb_bridge import AdbBridge, validate_remote_bin_path, validate_serial
+from adb_bridge import AdbBridge, android_profile_path, validate_remote_bin_path, validate_serial
 from eqdrc_para import EQDRC_PARA_BYTES, EqdrcProfile, validate_channel
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -646,6 +646,13 @@ async def adb_probe(req: DeviceSelectReq) -> Dict[str, Any]:
             except ValueError as exc:
                 raise HTTPException(status_code=403, detail=str(exc))
         async with STATE.state_lock:
+            if info.os_type == "android" and not req.remote_path:
+                preferred = android_profile_path(STATE.active_profile_bytes())
+                if preferred in info.vendor_bins:
+                    target_path = preferred
+                else:
+                    info.warnings.append(f"未发现与当前参数匹配的 {preferred}，请先拉取匹配的配置。")
+            info.target_path = target_path
             STATE.reset_sync()
             STATE.device_generation += 1
             STATE.active_serial = serial
@@ -764,7 +771,7 @@ async def adb_push(req: Optional[DeviceSelectReq] = None, source: str = "ui") ->
         if rstat == "verified":
             status_txt = "热重载已校验生效"
         elif rstat == "unverified":
-            status_txt = "已原子写入，热重载未校验"
+            status_txt = "文件已写入，热重载未校验"
         elif rstat == "timeout":
             status_txt = "已写入(等待热重载日志超时)"
         else:
@@ -773,6 +780,8 @@ async def adb_push(req: Optional[DeviceSelectReq] = None, source: str = "ui") ->
         async with STATE.state_lock:
             if STATE.device_generation != push_snapshot["device_generation"]:
                 raise HTTPException(status_code=409, detail="推送结束时设备已切换，请核对板端文件")
+            if res.get("written") is None and not res.get("ok"):
+                STATE.reset_sync()
             STATE.last_push_status = res
             if res.get("ok"):
                 if STATE.active_remote_path != remote_path:

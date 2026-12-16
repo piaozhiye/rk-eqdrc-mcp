@@ -1,9 +1,11 @@
-"""Unified USB + Wireless ADB bridge for Rockchip Linux and Android boards."""
+"""USB and wireless ADB bridge for Rockchip Linux and Android boards."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
+import struct
 import os
 import posixpath
 import re
@@ -13,6 +15,9 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+
+from eqdrc_para import EQDRC_PARA_BYTES
 
 
 ALLOWED_BIN_PREFIXES = (
@@ -87,6 +92,53 @@ def _dedup_paths(paths: List[str]) -> List[str]:
             seen.add(s)
             out.append(s)
     return out
+
+
+ANDROID_PROFILE = re.compile(r"/vendor/etc/rkaudio_effect_eqdrc_([0-9]+)hz_([0-9]+)ch\.bin")
+
+
+def android_profile_path(data: bytes) -> str:
+    fs, _, _, channels = struct.unpack_from("<4f", data)
+    if not (8000 <= fs <= 192000 and fs.is_integer() and channels in (1, 2)):
+        raise ValueError("Android 目标文件的采样率或声道数无效")
+    return f"/vendor/etc/rkaudio_effect_eqdrc_{int(fs)}hz_{int(channels)}ch.bin"
+
+
+def _android_write_script(tmp: str, target: str, digest: str) -> str:
+    # One non-truncating write on the existing inode triggers tuner.c IN_MODIFY.
+    # The backup survives an unsuccessful restore or a lost shell connection.
+    return f"""src={shlex.quote(tmp)}
+dst={shlex.quote(target)}
+bak="$src.bak"
+size={EQDRC_PARA_BYTES}
+umask 077
+hash_file() {{
+    result=$(sha256sum "$1") || return 1
+    echo "${{result%% *}}"
+}}
+valid_file() {{
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -eq "$size" ]
+}}
+write_and_check() {{
+    dd if="$1" of="$dst" bs="$size" count=1 conv=notrunc &&
+    sync && valid_file "$dst" && [ "$(hash_file "$dst")" = "$2" ]
+}}
+trap 'rm -f "$src"' EXIT
+valid_file "$src" && [ "$(hash_file "$src")" = "{digest}" ] || exit 10
+valid_file "$dst" && [ ! -e "$bak" ] && [ ! -L "$bak" ] || exit 11
+old=$(hash_file "$dst") && [ -n "$old" ] || exit 12
+cp "$dst" "$bak" && valid_file "$bak" && [ "$(hash_file "$bak")" = "$old" ] || exit 13
+if write_and_check "$src" "{digest}"; then
+    rm -f "$bak"
+    echo WRITE_OK
+elif write_and_check "$bak" "$old"; then
+    rm -f "$bak"
+    echo RESTORED
+    exit 14
+else
+    echo RESTORE_FAILED
+    exit 15
+fi"""
 
 
 def _choose_preferred_bin(candidates: List[str], active_refs: List[str], fallback: str) -> str:
@@ -251,13 +303,14 @@ class AdbBridge:
             )
             info.data_override_bins = _dedup_paths(data_ls.splitlines())
 
-            all_bins = _dedup_paths(info.data_override_bins + info.vendor_bins)
+            all_bins = _dedup_paths(info.vendor_bins + info.data_override_bins)
+            defaults = [path for path in info.vendor_bins if ANDROID_PROFILE.fullmatch(path)]
             info.vendor_bins = all_bins
-            info.target_path = _choose_preferred_bin(
-                all_bins,
-                info.data_override_bins,
-                "/vendor/etc/rkaudio_effect_eqdrc_48000hz_2ch.bin",
-            )
+            info.target_path = _choose_preferred_bin(defaults, [], "")
+            if not defaults:
+                info.warnings.append("未找到 Android tuner 默认文件，其他预设只能拉取，不能实时下发。")
+            else:
+                info.warnings.append("请确认实际播放链路的采样率和声道数与目标文件一致。")
             if not all_bins:
                 info.warnings.append("未在 /vendor/etc/、/data/vendor/audio/ 或 rockaa 目录发现 eqdrc .bin，请确认固件已开启 EQDRC")
 
@@ -307,6 +360,7 @@ class AdbBridge:
                 [
                     "-s", serial, "shell",
                     "ls /usr/lib/alsa-lib/*eqdrc* /usr/lib64/alsa-lib/*eqdrc* "
+                    "/usr/lib/aarch64-linux-gnu/alsa-lib/*eqdrc* "
                     "/usr/lib/librkaudio_effect_eqdrc.so /userdata/rockaa*/lib/librkaudio_effect_eqdrc.so "
                     "/opt/rockaa*/lib/librkaudio_effect_eqdrc.so 2>/dev/null",
                 ]
@@ -346,10 +400,18 @@ class AdbBridge:
     ) -> Dict[str, Any]:
         serial = validate_serial(serial)
         remote_path = validate_remote_bin_path(remote_path, allowed_bins=allowed_bins)
+        if len(data) != EQDRC_PARA_BYTES:
+            raise ValueError("参数文件必须为 2176 字节")
+        if os_type == "android":
+            expected = android_profile_path(data)
+            if remote_path != expected or (allowed_bins is not None and expected not in allowed_bins):
+                return {"ok": False, "written": False, "reloaded": False,
+                        "stage": "android_target", "reload_status": "failed",
+                        "error": f"当前参数需要已探测的 {expected}，请确认播放格式和目标路径"}
         async with self._push_lock:
             remote_dir = posixpath.dirname(remote_path) or "/"
             remote_name = posixpath.basename(remote_path)
-            remote_tmp = f"{remote_dir}/.{remote_name}.{uuid.uuid4().hex[:8]}.tmp"
+            remote_tmp = f"{remote_dir}/.{remote_name}.{uuid.uuid4().hex}.tmp"
 
             # Reject symlink targets on device to avoid overwriting unexpected locations
             rc_sym, sym_out, _ = await self._run(
@@ -381,6 +443,7 @@ class AdbBridge:
                 local.write_bytes(data)
                 rc1, out1, err1 = await self._run(["-s", serial, "push", str(local), remote_tmp], timeout=15.0)
                 if rc1 != 0:
+                    await self._run(["-s", serial, "shell", f"rm -f {shlex.quote(remote_tmp)}"], timeout=5.0)
                     return {
                         "ok": False,
                         "written": False,
@@ -390,18 +453,28 @@ class AdbBridge:
                         "reload_status": "failed",
                     }
 
-            mv_cmd = f"mv -f {shlex.quote(remote_tmp)} {shlex.quote(remote_path)} && sync"
-            rc2, out2, err2 = await self._run(["-s", serial, "shell", mv_cmd], timeout=10.0)
+            if os_type == "android":
+                cmd = _android_write_script(remote_tmp, remote_path, hashlib.sha256(data).hexdigest())
+            else:
+                cmd = f"mv -f {shlex.quote(remote_tmp)} {shlex.quote(remote_path)} && sync"
+            rc2, out2, err2 = await self._run(["-s", serial, "shell", cmd], timeout=15.0)
+            marker = out2.strip().splitlines()[-1] if out2.strip() else ""
+            if os_type == "android" and (rc2 or marker != "WRITE_OK"):
+                restored = marker == "RESTORED"
+                untouched = rc2 in (10, 11, 12, 13)
+                if restored:
+                    error = "写入或校验失败，原始文件已恢复并校验"
+                elif untouched:
+                    error = "临时文件、目标文件或备份校验失败，未写入目标"
+                else:
+                    error = f"无法确认写入或恢复结果，请检查板端文件和备份 {remote_tmp}.bak"
+                return {"ok": False, "written": False if restored or untouched else None,
+                        "stage": "android_write", "restored": restored, "error": error,
+                        "reloaded": None, "reload_status": "failed"}
             if rc2 != 0:
                 await self._run(["-s", serial, "shell", f"rm -f {shlex.quote(remote_tmp)}"], timeout=5.0)
-                return {
-                    "ok": False,
-                    "written": False,
-                    "stage": "atomic_mv",
-                    "error": err2 or out2,
-                    "reloaded": False,
-                    "reload_status": "failed",
-                }
+                return {"ok": False, "written": False, "stage": "atomic_mv",
+                        "error": err2 or out2, "reloaded": False, "reload_status": "failed"}
 
             if os_type != "android" or rc_log0 != 0:
                 return {

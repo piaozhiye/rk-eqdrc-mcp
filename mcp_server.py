@@ -134,7 +134,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "push_to_device",
-        "description": "将当前 2176 字节 .bin 通过 ADB 原子推送到已连接的 Linux/Android 设备并校验热重载生效。",
+        "description": "将当前 2176 字节 .bin 通过 ADB 下发。Linux 原子替换，Android 备份并校验原地写入。仅 reload_status=verified 表示已捕获重载日志。",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

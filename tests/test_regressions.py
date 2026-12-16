@@ -99,8 +99,8 @@ class StateTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_android_baseline(self):
         bridge = AdbBridge()
         bridge._run = AsyncMock(side_effect=[(0, "", ""), (1, "", "failed"),
-                                             (0, "", ""), (0, "", "")])
-        result = await bridge.push_bin_atomic("android", "/vendor/etc/test.bin",
+                                             (0, "", ""), (0, "WRITE_OK", "")])
+        result = await bridge.push_bin_atomic("android", "/vendor/etc/rkaudio_effect_eqdrc_48000hz_2ch.bin",
                                               self.st.profile.to_bytes(), "android")
         self.assertEqual(result["reload_status"], "unverified")
         self.assertTrue(result["written"])
