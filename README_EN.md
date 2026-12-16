@@ -2,11 +2,42 @@
 
 English | [简体中文](./README.md)
 
+![RK EQ/DRC MCP Cover](./docs/images/cover.jpg)
+
 A decoupled real-time acoustic tuning suite for **Rockchip Linux, Android, and RockAA** platforms (based on the 2176-byte EQ/DRC binary parameter protocol documented in [piaozhiye/rk-eqdrc-tuner](https://github.com/piaozhiye/rk-eqdrc-tuner)):
 
 - **Local WYSIWYG Tuning Studio (`server.py` + `static/index.html`)**: Single source of truth for the 2176-byte (`544 × float32`) profile with surgical in-place field patching (preserving unknown SDK/backup fields), speaker-protection guardrails (EQ10 ±6 dB step guard, monotonic MBDRC threshold clamping, high-Q peak detection), non-destructive A/B blind listening, one-click EQ Bypass, local preset management, and zero-latency **WebSocket** sync across PC and mobile browsers.
 - **Zero-Dependency MCP Server (`mcp_server.py`)**: Standard MCP JSON-RPC 2.0 stdio server implemented purely with the Python standard library. Plugs directly into **Antigravity, Claude Code, Gemini CLI, Cursor, Windsurf, Cline, Cherry Studio**, and supports multimodal tuning (drop a REW / Audio Precision frequency response screenshot to let an LLM tune your speaker live).
 - **Acoustic Tuning Skill (`skill/SKILL.md`)**: Encodes Rockchip's 8 biquad filter types, common acoustic problem-to-frequency mappings, headroom rules, and REW screenshot tuning SOP.
+
+---
+
+## Architecture & Screenshots
+
+![RK EQ/DRC MCP Decoupled Architecture](./docs/images/architecture.png)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/studio_desktop_eq.png" alt="Desktop EQ10 Interactive Curve" />
+      <br /><sub>Desktop: Interactive EQ10 Curve &amp; A/B Blind Listening</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/studio_desktop_mbdrc.png" alt="Desktop MBDRC Transfer Curve" />
+      <br /><sub>Desktop: Multi-Band DRC Transfer Curve &amp; Controls</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/studio_desktop_sys.png" alt="DSP Module Switches and Maximizer" />
+      <br /><sub>Desktop: 8 DSP Module Switches &amp; Maximizer Limiter</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/studio_mobile_eq.png" alt="Mobile Responsive Co-Tuning UI" width="220" />
+      <br /><sub>Mobile: Responsive LAN Touch Co-Tuning</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
